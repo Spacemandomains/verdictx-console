@@ -9,6 +9,7 @@ import {
 } from "@x402/extensions/bazaar";
 import { createFacilitatorConfig } from "@coinbase/x402";
 import { getService, priceFor, type ServiceDef } from "./agent-config";
+import { logPayment } from "./payment-log";
 
 // ============================================================================
 // PAYMENT FACTORY — you normally never edit this file.
@@ -103,10 +104,24 @@ function routesFor(svc: ServiceDef) {
  */
 export function paidRoute(slug: string, handler: JsonHandler) {
   const svc = getService(slug);
+  // Self-report settled calls to the central payment log (shared payout
+  // wallet, so revenue must be attributed per endpoint). Only on 2xx with
+  // a payment header present — i.e. a call that will actually settle.
+  const loggingHandler: JsonHandler = async (request) => {
+    const response = await handler(request);
+    const hasPayment =
+      request.headers.has("payment-signature") ||
+      request.headers.has("x-payment");
+    if (payTo && hasPayment && response.status >= 200 && response.status < 300) {
+      const fallbackPrice = Number(priceFor(svc).replace(/[^0-9.]/g, "")) || 0;
+      await logPayment(request, "verdictx/" + slug, fallbackPrice);
+    }
+    return response;
+  };
   if (!payTo) return { POST: handler, GET: hint };
   const routes = routesFor(svc);
   return {
-    POST: withX402(handler, routes, resourceServer),
+    POST: withX402(loggingHandler, routes, resourceServer),
     // Directory probers (x402scan, x402dash) often probe with GET/HEAD.
     // An unpaid GET returns the same 402 challenge; a paid GET reaches the
     // hint and is NOT charged (405 is not a success status).
