@@ -1,9 +1,27 @@
 import type { ReactNode } from "react";
 import { BRAND } from "@/lib/agent-config";
 
+const SITE_URL = "https://verdictx-console.vercel.app";
+const TITLE = `${BRAND.name} — pay-per-call token verdicts for AI agents`;
+
 export const metadata = {
-  title: `${BRAND.name} — pay-per-call token verdicts for AI agents`,
+  metadataBase: new URL(SITE_URL),
+  title: TITLE,
   description: BRAND.tagline,
+  openGraph: {
+    title: TITLE,
+    description: BRAND.tagline,
+    url: SITE_URL,
+    siteName: BRAND.name,
+    type: "website",
+    images: [{ url: `${SITE_URL}/og-image.png`, width: 1200, height: 630, alt: TITLE }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: TITLE,
+    description: BRAND.tagline,
+    images: [`${SITE_URL}/og-image.png`],
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
