@@ -5,9 +5,9 @@
 // the A2A agent card and the /.well-known/x402 discovery file are all
 // generated from this list.
 //
-// NOTE: keep `description` SHORT (<= 270 chars). A 507-char description
-// broke CDP payments on a sibling project — the long text lives in
-// /agents.md and /llms.txt, the 402 challenge carries the short version.
+// NOTE: keep `description` <= 500 chars. A 507-char description broke CDP
+// payments on a sibling project; ~490 chars proven in production Dec 14,
+// 2026. Longer text lives in /agents.md and /llms.txt.
 // ============================================================================
 
 export interface ServiceDef {
@@ -27,7 +27,7 @@ export const SERVICES: ServiceDef[] = [
     slug: "token-verdict",
     name: "Token Verdict",
     description:
-      "Token verdict for Base and Solana: a grade, one-liner, roast and live metrics (liquidity, volume, buys, sells) over deterministic contract-safety facts — honeypot, mint/freeze, holder concentration. Returns a shareable verdict page and card.",
+      "Token verdict and token safety check for Base and Solana: is this token a rug? Send a token contract address (or Solana mint), get a token risk verdict: grade (SOLID/SHAKY/BAGGED/RUG), 0-100 score, one_liner, roast, reasons, metrics (liquidity, volume, buys, sells) and contract-safety facts: honeypot, mint/freeze authority, holder concentration, buy/sell tax. Includes shareable page_url and card image_url. Screen a token before your agent buys. Unknown token = not charged. No API key.",
     priceEnv: "PRICE_TOKEN_VERDICT",
     defaultPrice: "$0.02",
     inputExample: {
