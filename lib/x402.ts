@@ -73,6 +73,19 @@ export function fail(message: string): NextResponse {
   return NextResponse.json({ error: message }, { status: 502 });
 }
 
+// Bazaar discovery: leaders declare serviceName + search tags in the
+// x402 route config; without them the catalog has nothing to match
+// buyer queries against. Tags: max 5, each max 32 chars (x402 schema).
+const DISCOVERY_TAGS: Record<string, string[]> = {
+  "token-verdict": [
+    "token verdict",
+    "token safety",
+    "rug check",
+    "honeypot check",
+    "token risk score",
+  ],
+};
+
 function routesFor(svc: ServiceDef) {
   return {
     [`/api/${svc.slug}`]: {
@@ -83,6 +96,8 @@ function routesFor(svc: ServiceDef) {
         network,
       },
       description: svc.description,
+      serviceName: "VerdictX",
+      tags: DISCOVERY_TAGS[svc.slug] ?? ["token safety"],
       mimeType: "application/json",
       extensions: declareDiscoveryExtension({
         input: svc.inputExample,
