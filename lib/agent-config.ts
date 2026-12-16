@@ -27,7 +27,7 @@ export const SERVICES: ServiceDef[] = [
     slug: "token-verdict",
     name: "Token Verdict",
     description:
-      "Token verdict and token safety check for Base and Solana: is this token a rug? Send a token contract address (or Solana mint), get a token risk verdict: grade (SOLID/SHAKY/BAGGED/RUG), 0-100 score, one_liner, roast, reasons, metrics (liquidity, volume, buys, sells) and contract-safety facts: honeypot, mint/freeze authority, holder concentration, buy/sell tax. Includes shareable page_url and card image_url. Screen a token before your agent buys. Unknown token = not charged. No API key.",
+      "VerdictX token verdict and token safety check for Base and Solana: is this token a rug? Send a token contract address (or Solana mint), get a token risk verdict: grade (SOLID/SHAKY/BAGGED/RUG), 0-100 score, one_liner, roast, reasons, metrics (liquidity, volume, buys, sells) and contract-safety facts: honeypot, mint/freeze authority, holder concentration, buy/sell tax. Includes shareable page_url and card image_url. Screen a token before your agent buys. Unknown token = not charged. No API key.",
     priceEnv: "PRICE_TOKEN_VERDICT",
     defaultPrice: "$0.02",
     inputExample: {
