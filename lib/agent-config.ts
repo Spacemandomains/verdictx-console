@@ -27,21 +27,24 @@ export const SERVICES: ServiceDef[] = [
     slug: "token-verdict",
     name: "Token Verdict",
     description:
-      "VerdictX token verdict and token safety check for Base and Solana: is this token a rug? Send a token contract address (or Solana mint), get a token risk verdict: grade (SOLID/SHAKY/BAGGED/RUG), 0-100 score, one_liner, roast, reasons, metrics (liquidity, volume, buys, sells) and contract-safety facts: honeypot, mint/freeze authority, holder concentration, buy/sell tax. Includes shareable page_url and card image_url. Screen a token before your agent buys. Unknown token = not charged. No API key.",
+      "Token safety check, rug check and token verdict for Base and Solana: is this token safe to buy, or a scam? Send a contract address or Solana mint, get a pre-trade verdict — grade SOLID/SHAKY/BAGGED/RUG, 0-100 token risk score, reasons and facts: honeypot flag, cannot-sell-all, buy/sell tax, mint/freeze authority, owner powers (mint, pause, blacklist, proxy), holder concentration, liquidity, pool age, volume. Unknown token = not charged. No API key.",
     priceEnv: "PRICE_TOKEN_VERDICT",
     defaultPrice: "$0.02",
+    // Leader shape: GET ?address=0x…&chain=base (POST JSON aliases
+    // tokenAddress / contractAddress / address also accepted).
     inputExample: {
-      tokenAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      chain: "base",
     },
     inputSchema: {
-      tokenAddress: {
+      address: {
         type: "string",
         description:
-          "Token contract address (Base 0x…) or Solana mint. Aliases accepted: contractAddress, address.",
+          "Token contract address (Base 0x…) or Solana mint. GET ?address=&chain=base|solana, or POST JSON {address} (aliases: tokenAddress, contractAddress).",
       },
       chain: {
         type: "string",
-        description: "Optional: 'base' (default) or 'solana'.",
+        description: "Optional: 'base' (default for 0x…) or 'solana'.",
       },
       requestKey: {
         type: "string",
@@ -49,25 +52,37 @@ export const SERVICES: ServiceDef[] = [
           "Optional caller idempotency/correlation key, stored on the operation.",
       },
     },
-    inputRequired: ["tokenAddress"],
+    inputRequired: ["address"],
     outputExample: {
+      verdict: "clean",
+      grade: "SOLID",
+      score: 88,
+      reasons: ["Deep liquidity", "No honeypot flag", "Ownership renounced"],
+      facts: {
+        tokenName: "USD Coin",
+        tokenSymbol: "USDC",
+        liquidityUsd: 98878895,
+        volume24hUsd: 412000000,
+        isHoneypot: false,
+        cannotSellAll: false,
+        buyTaxPct: 0,
+        sellTaxPct: 0,
+        top10HolderPct: 42.1,
+      },
+      token: { name: "USD Coin", symbol: "USDC" },
+      address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      chain: "base",
+      one_liner: "$USDC scores 88/100 — SOLID.",
+      metrics: {
+        liquidity: 98878895,
+        volume: 412000000,
+        buys: 152340,
+        sells: 148120,
+      },
       operation_id: "00000000-0000-4000-8000-000000000000",
       status_url:
         "https://verdictx-console.vercel.app/api/token-verdict/operations/00000000-0000-4000-8000-000000000000",
       status: "settled",
-      result: {
-        grade: "SOLID",
-        score: 88,
-        one_liner: "$USDC scores 88/100 — SOLID.",
-        roast:
-          "Deep liquidity, real volume, and no contract traps in the data checked. The roast writes itself: there is barely anything to roast.",
-        metrics: {
-          liquidity: 98878895,
-          volume: 412000000,
-          buys: 152340,
-          sells: 148120,
-        },
-      },
       page_url:
         "https://verdictx-console.vercel.app/v/00000000-0000-4000-8000-000000000000",
       image_url:

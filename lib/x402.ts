@@ -8,7 +8,12 @@ import {
   declareDiscoveryExtension,
 } from "@x402/extensions/bazaar";
 import { createFacilitatorConfig } from "@coinbase/x402";
-import { getService, priceFor, type ServiceDef } from "./agent-config";
+import {
+  getService,
+  priceFor,
+  serviceOrigin,
+  type ServiceDef,
+} from "./agent-config";
 import { logPayment } from "./payment-log";
 
 // ============================================================================
@@ -51,21 +56,36 @@ const resourceServer = new x402ResourceServer(facilitatorClient)
 
 export type JsonHandler = (request: NextRequest) => Promise<NextResponse>;
 
-/** Parse a JSON body or return a 400 response. Use inside your services. */
+/**
+ * Parse handler input from GET query params and/or a JSON body (body wins).
+ * Leader shape is GET ?address=0x…&chain=base; POST JSON aliases
+ * (tokenAddress / contractAddress / address) keep working unchanged.
+ */
 export async function readJson(
   request: NextRequest,
 ): Promise<{ body: Record<string, unknown> } | { error: NextResponse }> {
-  try {
-    const body = (await request.json()) as Record<string, unknown>;
-    return { body };
-  } catch {
-    return {
-      error: NextResponse.json(
-        { error: "Body must be JSON" },
-        { status: 400 },
-      ),
-    };
+  const body: Record<string, unknown> = {};
+  request.nextUrl.searchParams.forEach((value, key) => {
+    body[key] = value;
+  });
+  const hasBody =
+    request.method !== "GET" &&
+    request.method !== "HEAD" &&
+    Number(request.headers.get("content-length") ?? 0) > 0;
+  if (hasBody) {
+    try {
+      const parsed = (await request.json()) as Record<string, unknown>;
+      Object.assign(body, parsed);
+    } catch {
+      return {
+        error: NextResponse.json(
+          { error: "Body must be JSON" },
+          { status: 400 },
+        ),
+      };
+    }
   }
+  return { body };
 }
 
 /** Failure response that is NEVER charged (402 paywall settles on 2xx only). */
@@ -78,17 +98,31 @@ export function fail(message: string): NextResponse {
 // buyer queries against. Tags: max 5, each max 32 chars (x402 schema).
 const DISCOVERY_TAGS: Record<string, string[]> = {
   "token-verdict": [
-    "token verdict",
-    "token safety",
+    "token safety check",
     "rug check",
+    "token verdict",
     "honeypot check",
-    "token risk score",
+    "scam token check",
   ],
 };
 
+// serviceName cap is 32 printable-ASCII chars (x402 sanitize drops longer
+// names silently): "VerdictX Token Safety & Rug Check" is 33 and would be
+// dropped, so the deployed name omits the ampersand (31 chars).
+const SERVICE_NAMES: Record<string, string> = {
+  "token-verdict": "VerdictX Token Safety Rug Check",
+};
+
 function routesFor(svc: ServiceDef) {
+  const origin = serviceOrigin();
   return {
     [`/api/${svc.slug}`]: {
+      // Canonical resource URL WITHOUT query string. Without this, a
+      // leader-shaped GET (?address=0x…&chain=base) puts the query into
+      // resource.url and the CDP facilitator verify rejects the payload.
+      ...(origin.includes("localhost")
+        ? {}
+        : { resource: `${origin}/api/${svc.slug}` }),
       accepts: {
         scheme: "exact" as const,
         payTo: payTo as `0x${string}`,
@@ -96,16 +130,17 @@ function routesFor(svc: ServiceDef) {
         network,
       },
       description: svc.description,
-      serviceName: "VerdictX",
+      serviceName: SERVICE_NAMES[svc.slug] ?? "VerdictX",
       tags: DISCOVERY_TAGS[svc.slug] ?? ["token safety"],
       mimeType: "application/json",
+      // Declared input is the leader GET shape (?address=&chain=);
+      // POST JSON aliases are still accepted by the handler.
       extensions: declareDiscoveryExtension({
         input: svc.inputExample,
         inputSchema: {
           properties: svc.inputSchema,
           required: svc.inputRequired,
         },
-        bodyType: "json" as const,
         output: { example: svc.outputExample },
       }),
     },
@@ -133,23 +168,12 @@ export function paidRoute(slug: string, handler: JsonHandler) {
     }
     return response;
   };
-  if (!payTo) return { POST: handler, GET: hint };
+  if (!payTo) return { POST: handler, GET: handler };
   const routes = routesFor(svc);
   return {
     POST: withX402(loggingHandler, routes, resourceServer),
-    // Directory probers (x402scan, x402dash) often probe with GET/HEAD.
-    // An unpaid GET returns the same 402 challenge; a paid GET reaches the
-    // hint and is NOT charged (405 is not a success status).
-    GET: withX402(hint, routes, resourceServer),
+    // Leader shape: a paid GET ?address=0x…&chain=base runs the real
+    // handler; an unpaid GET returns the same 402 challenge first.
+    GET: withX402(loggingHandler, routes, resourceServer),
   };
-}
-
-async function hint(): Promise<NextResponse> {
-  return NextResponse.json(
-    {
-      error:
-        "Use POST. An unpaid POST returns the x402 payment challenge for this endpoint.",
-    },
-    { status: 405 },
-  );
 }

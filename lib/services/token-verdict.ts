@@ -318,7 +318,19 @@ export async function tokenVerdictHandler(
       image_url,
     };
 
+    // Flat top-level verdict fields (leader shape) alongside the
+    // original result envelope, which existing buyers already parse.
     const envelope: Record<string, unknown> = {
+      verdict,
+      grade,
+      score,
+      reasons,
+      facts,
+      token: result.token,
+      address: addr,
+      chain,
+      one_liner: commentary.one_liner,
+      metrics,
       operation_id,
       status_url,
       status: "settled",

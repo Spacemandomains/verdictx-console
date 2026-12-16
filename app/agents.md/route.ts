@@ -18,9 +18,9 @@ A user wants a quick, sourced take on a token: "is this token a rug", "check thi
 
 ## The call
 
-POST ${origin}/api/token-verdict
+GET ${origin}/api/token-verdict?address=0x...&chain=base
 
-Body (JSON): {"tokenAddress": "0x..."} for Base (any letter case). For Solana: {"chain": "solana", "tokenAddress": "<mint>"} — keep the mint's letter case exactly. The aliases "contractAddress" and "address" are accepted for the address field, so clients wired for other verdict APIs can switch hosts unchanged. An optional "requestKey" string is stored on the operation for correlation. Payment always settles in USDC on Base; no Solana wallet is required.
+Or POST ${origin}/api/token-verdict with a JSON body: {"address": "0x..."} for Base (any letter case). For Solana: GET ?address=<mint>&chain=solana, or POST {"chain": "solana", "address": "<mint>"} — keep the mint's letter case exactly. The POST aliases "tokenAddress" and "contractAddress" are also accepted for the address field, so clients wired for other verdict APIs can switch hosts unchanged. An optional "requestKey" string is stored on the operation for correlation. Payment always settles in USDC on Base; no Solana wallet is required.
 
 1. Call without payment. You get HTTP 402 with the price and payment details. Check the token's chain is one you intend before signing.
 2. Pay $0.02 in USDC on Base over x402 and repeat the call with the payment payload.
@@ -33,13 +33,13 @@ With AgentCash: npx agentcash@latest add ${origin}
 - operation_id: this call's id. Save it.
 - status_url: free recovery URL (see Recovery).
 - status: "settled" once the payment has settled.
-- result.grade: SOLID, SHAKY, BAGGED or RUG.
-- result.score: 0-100 deterministic safety score behind the grade.
-- result.one_liner: the punchline, safe to quote.
-- result.roast: two or three sentences of commentary generated from the measured facts (entertainment).
-- result.metrics: liquidity, volume, buys, sells — summed across all pools of the token, last 24h where applicable.
-- result.reasons: the cited facts behind the grade.
-- result.facts: the full measured fact set (holder concentration, honeypot/mint/freeze flags, taxes, pool age).
+- verdict / grade: grade is SOLID, SHAKY, BAGGED or RUG (also under result.grade).
+- score: 0-100 deterministic safety score behind the grade.
+- reasons: the cited facts behind the grade.
+- facts: the full measured fact set (holder concentration, honeypot/mint/freeze flags, taxes, pool age).
+- one_liner: the punchline, safe to quote.
+- metrics: liquidity, volume, buys, sells — summed across all pools of the token, last 24h where applicable.
+- result.roast: two or three sentences of commentary generated from the measured facts (entertainment). The full original envelope is under result.
 - page_url: public verdict page with a share card.
 - image_url: PNG verdict card, 1200x630.
 - disclaimer: always show it next to the verdict.
