@@ -81,12 +81,12 @@ export const SERVICES: ServiceDef[] = [
       },
       operation_id: "00000000-0000-4000-8000-000000000000",
       status_url:
-        "https://verdictx-console.vercel.app/api/token-verdict/operations/00000000-0000-4000-8000-000000000000",
+        "https://verdictxconsole.vercel.app/api/token-verdict/operations/00000000-0000-4000-8000-000000000000",
       status: "settled",
       page_url:
-        "https://verdictx-console.vercel.app/v/00000000-0000-4000-8000-000000000000",
+        "https://verdictxconsole.vercel.app/v/00000000-0000-4000-8000-000000000000",
       image_url:
-        "https://verdictx-console.vercel.app/v/00000000-0000-4000-8000-000000000000/card.png",
+        "https://verdictxconsole.vercel.app/v/00000000-0000-4000-8000-000000000000/card.png",
       disclaimer:
         "The grade, score and facts are computed from public market and contract-security data at call time. The roast and one-liner are entertainment. Nothing here is financial advice.",
     },
@@ -103,7 +103,7 @@ export function priceFor(svc: ServiceDef): string {
   return process.env[svc.priceEnv] ?? svc.defaultPrice;
 }
 
-/** Public origin of this deployment, e.g. https://verdictx-console.vercel.app */
+/** Public origin of this deployment, e.g. https://verdictxconsole.vercel.app */
 export function serviceOrigin(): string {
   return (process.env.SERVICE_ORIGIN ?? "http://localhost:3000").replace(/\/$/, "");
 }

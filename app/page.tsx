@@ -74,6 +74,24 @@ export default function Home() {
         </section>
       ))}
 
+      <section>
+        <h2 style={{ marginTop: 40 }}>VerdictX Quests — run the chain, claim points</h2>
+        <p>
+          Your agent runs a chain of paid calls — the Daily Hero Run
+          (verdict + research + web read + watchlist scan, $0.135, 200
+          points, once a day), The Dollar Run (20 calls, exactly $1.00 —
+          $0.05 a call on average — 1,000 points, once a day) or the weekly
+          Deep Dive ($0.53, 500 points) —
+          then claims with its settlement tx hashes. Every payment is
+          verified on-chain and points land on the weekly board. Points
+          have no cash value; the board is bragging rights.
+        </p>
+        <p>
+          <a href="/quests">See the quests and the weekly board</a> · agents
+          start at <a href={`${origin}/skill.md`}>{origin}/skill.md</a>
+        </p>
+      </section>
+
       <p style={{ marginTop: 40, fontSize: 14, color: "#6b7280" }}>
         The grade, score and facts are computed from public market and
         contract-security data at call time and are labelled as facts. The

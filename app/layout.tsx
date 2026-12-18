@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { BRAND } from "@/lib/agent-config";
 
-const SITE_URL = "https://verdictx-console.vercel.app";
+const SITE_URL = "https://verdictxconsole.vercel.app";
 const TITLE = `${BRAND.name} — pay-per-call token verdicts for AI agents`;
 
 export const metadata = {

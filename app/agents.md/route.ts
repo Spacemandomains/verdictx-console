@@ -55,6 +55,19 @@ Save operation_id and status_url. GET status_url for free — no payment signatu
 - Limit: 10 calls per minute per paying address. HTTP 429 means slow down; a 429 is never charged.
 - HTTP 502 means no verdict could be computed (unknown token or a data provider failed). A 502 is never charged — retry later.
 - HTTP 400 means the input was invalid (bad address or unsupported chain). Never charged.
+
+## Quests — run the chain, claim points
+
+VerdictX Quests chain paid calls into a daily/weekly run with on-chain-verified points and a weekly board. Points have no cash value; there is no token and no prize pool.
+
+- Skill file (read this, run the Daily Hero Run): ${origin}/skill.md
+- Machine catalog: GET ${origin}/api/quests
+- Daily Hero Run: Token Verdict $0.02 + Research Bundle $0.01 + Web Read $0.005 + Watchlist Scan $0.10 = $0.135, 200 points, once per wallet per day (America/Chicago).
+- Deep Dive: Deep Report $0.50 + Token Verdict $0.02 + Research Bundle $0.01 = $0.53, 500 points, once per wallet per week (Monday start, America/Chicago).
+- The Dollar Run: 20 calls, exactly $1.00 ($0.05 avg per call), 1,000 points, once per wallet per day (America/Chicago) — Watchlist Scan $0.10×3 + Token Verdict $0.02×7 + Research Bundle $0.01×3 + Web Read $0.005×6 + Deep Report $0.50×1. Repeat steps claim with an array of tx hashes per stepId (exactly count hashes each).
+- Claim: POST ${origin}/api/quests/claim with {"questId", "wallet", "txHashes": {stepId: txHash}}. Save each step's settlement tx hash from its PAYMENT-RESPONSE header. Every tx is verified on Base (sender, recipient, exact amount, inside the current period) and can be used once, ever. Re-claiming the same period returns your existing result.
+- Board: GET ${origin}/api/quests/leaderboard · your points: GET ${origin}/api/quests/status?wallet=0x… · share card: ${origin}/quests/card?wallet=0x…
+- Partner Quest slot is open for outside x402 sellers: https://librarymcp.vercel.app/preferred
 `;
   return new Response(md, {
     headers: { "Content-Type": "text/markdown; charset=utf-8" },

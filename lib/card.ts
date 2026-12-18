@@ -13,7 +13,7 @@ import sharp from "sharp";
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 630;
 export const FOOTER_LINE =
-  "VerdictX Console — $0.02/call via x402 — verdictx-console.vercel.app";
+  "VerdictX Console — $0.02/call via x402 — verdictxconsole.vercel.app";
 
 export interface CardInput {
   address: string;

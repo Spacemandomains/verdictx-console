@@ -34,6 +34,21 @@ export async function GET() {
     );
   }
   lines.push(
+    "## Quests",
+    "",
+    "Chain paid calls into a quest run and claim on-chain-verified points",
+    "on the weekly board. Points have no cash value; no token, no prize pool.",
+    "",
+    `- Daily Hero Run: $0.135, 200 points, once per wallet per day (America/Chicago)`,
+    `- Deep Dive: $0.53, 500 points, once per wallet per week (Monday start, America/Chicago)`,
+    `- The Dollar Run: 20 calls, exactly $1.00 ($0.05 avg per call), 1,000 points, once per wallet per day (America/Chicago)`,
+    `- Partner Quest slot open for outside x402 sellers: https://librarymcp.vercel.app/preferred`,
+    `- Skill file: ${origin}/skill.md`,
+    `- Machine catalog: ${origin}/api/quests`,
+    `- Claim: POST ${origin}/api/quests/claim {"questId", "wallet", "txHashes": {stepId: txHash}}`,
+    `- Weekly board: ${origin}/api/quests/leaderboard`,
+    `- Quests page: ${origin}/quests`,
+    "",
     "## Agent instructions",
     "",
     `- Full machine instructions (call flow, response fields, recovery): ${origin}/agents.md`,
