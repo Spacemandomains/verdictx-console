@@ -116,18 +116,36 @@ export async function verifyStepTx(
   rpcUrl: string = process.env.BASE_RPC_URL ?? BASE_RPC,
 ): Promise<StepCheck> {
   const rpc = async (method: string, params: unknown[]) => {
-    const res = await fetch(rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    });
-    if (!res.ok) throw new Error(`Base RPC HTTP ${res.status}`);
-    const json = (await res.json()) as {
-      result?: unknown;
-      error?: { message?: string };
-    };
-    if (json.error) throw new Error(json.error.message ?? "Base RPC error");
-    return json.result;
+    // Retry with backoff, then fall back to other public Base RPCs —
+    // mainnet.base.org throttles bursts (Dec 17 2026 Dollar Run claim).
+    const urls = [
+      rpcUrl,
+      "https://base-rpc.publicnode.com",
+      "https://base.drpc.org",
+    ].filter((u, i, a) => a.indexOf(u) === i);
+    let lastErr: Error = new Error("Base RPC error");
+    for (const url of urls) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          });
+          if (!res.ok) throw new Error(`Base RPC HTTP ${res.status}`);
+          const json = (await res.json()) as {
+            result?: unknown;
+            error?: { message?: string };
+          };
+          if (json.error) throw new Error(json.error.message ?? "Base RPC error");
+          return json.result;
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error("Base RPC error");
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastErr;
   };
 
   let receipt: (Receipt & { blockNumber?: string }) | null;

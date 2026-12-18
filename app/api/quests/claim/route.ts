@@ -141,26 +141,27 @@ export async function POST(req: Request) {
 
   // Verify every step on-chain.
   const verified: Array<{ stepId: string; txHash: string; amountMicro: number; blockTime: string }> = [];
-  await Promise.all(
-    quest.steps.flatMap((s) =>
-      (hashes[s.id] ?? []).map(async (h) => {
-        const check = await verifyStepTx(h, {
-          wallet,
-          amountMicro: s.amountMicro,
-          periodStartMs: period.startMs,
-          periodEndMs: period.endMs,
+  // Sequential on purpose: a 20-call quest verified in parallel fires 40
+  // public-RPC calls at once and Base's public RPC throttles them
+  // ("could not read block timestamp" on every step, Dec 17 2026).
+  for (const s of quest.steps) {
+    for (const h of hashes[s.id] ?? []) {
+      const check = await verifyStepTx(h, {
+        wallet,
+        amountMicro: s.amountMicro,
+        periodStartMs: period.startMs,
+        periodEndMs: period.endMs,
+      });
+      if (check.ok)
+        verified.push({
+          stepId: s.id,
+          txHash: h,
+          amountMicro: check.amountMicro,
+          blockTime: check.blockTime,
         });
-        if (check.ok)
-          verified.push({
-            stepId: s.id,
-            txHash: h,
-            amountMicro: check.amountMicro,
-            blockTime: check.blockTime,
-          });
-        else stepErrors[s.id] = check.reason;
-      }),
-    ),
-  );
+      else stepErrors[s.id] = check.reason;
+    }
+  }
   if (Object.keys(stepErrors).length)
     return Response.json(
       {
