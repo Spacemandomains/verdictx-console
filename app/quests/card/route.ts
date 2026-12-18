@@ -16,6 +16,8 @@ export async function GET(req: Request) {
         weeklyPoints: 0,
         weeklyRank: null,
         completions: 0,
+        foundingNumber: null,
+        streak: { current: 0, longest: 0 },
         fundingSource: "external" as const,
       };
   const png = await renderQuestCardPng({
@@ -24,6 +26,8 @@ export async function GET(req: Request) {
     weeklyPoints: s.weeklyPoints,
     weeklyRank: s.fundingSource === "house" ? null : s.weeklyRank,
     completions: s.completions,
+    foundingNumber: s.foundingNumber,
+    streakCurrent: s.streak.current,
   });
   return new Response(new Uint8Array(png), {
     headers: {

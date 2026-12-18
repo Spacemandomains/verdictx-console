@@ -1,6 +1,6 @@
 import { serviceOrigin } from "@/lib/agent-config";
 import { shortenAddress } from "@/lib/card";
-import { QUESTS, currentPeriod, currentWeek, leaderboard, questAvgPerCallUsd, questCalls } from "@/lib/quests";
+import { QUESTS, currentPeriod, currentWeek, leaderboard, questAvgPerCallUsd, questCalls, rewardsSummary } from "@/lib/quests";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +9,7 @@ export default async function QuestsPage() {
   const origin = serviceOrigin();
   const week = currentWeek();
   const board = await leaderboard(week.startMs);
+  const rewards = await rewardsSummary();
 
   const card = {
     border: "2px solid #111827",
@@ -64,9 +65,10 @@ export default async function QuestsPage() {
           current period. No trust, no screenshots.
         </li>
         <li>
-          <strong>Points land on the weekly board.</strong> Points have no
-          cash value and there is no token — the board is bragging rights,
-          and every wallet gets a shareable card.
+          <strong>Points land on the weekly board.</strong> Points
+          themselves have no cash value and there is no token — but weekly
+          service prizes and a 10% pool (below) are real, published
+          rewards. Every wallet gets a shareable card.
         </li>
       </ol>
       <p>
@@ -112,6 +114,53 @@ export default async function QuestsPage() {
         );
       })}
 
+      <h2 style={{ marginTop: 40 }}>Rewards</h2>
+      <section style={card}>
+        <h3 style={{ margin: "0 0 4px", fontSize: 24 }}>
+          Founding Questers — {rewards.founding.claimed} of{" "}
+          {rewards.founding.spots} spots claimed
+        </h3>
+        <p style={{ margin: "0 0 12px" }}>
+          The first 25 outside wallets to complete any quest get a permanent
+          numbered Founding Quester badge on the board and their share card.{" "}
+          {rewards.founding.remaining} spots remain.
+        </p>
+        <ul style={{ margin: 0, paddingLeft: 20 }}>
+          <li>
+            <strong>Streaks:</strong> quest on consecutive days
+            (America/Chicago). A 7-day streak earns a +10% points multiplier
+            while it holds.
+          </li>
+          <li>
+            <strong>Referrals:</strong> add <code>referrerWallet</code> to
+            your first claim — you and your referrer each get +250 bonus
+            points, once ever.
+          </li>
+          <li>
+            <strong>Weekly prizes:</strong> board #1 wins a free FirstCall
+            job ($0.25 value) plus a free Deep Report ($0.50 value); #2–3
+            win a free Deep Report; top 10 get featured. Prizes issue as
+            one-time codes after the week closes.
+          </li>
+          <li>
+            <strong>The pool:</strong> 10% of outside quest revenue accrues
+            to a USDC pool — balance $
+            {rewards.pool.balance_usd.toFixed(2)} (this week: $
+            {rewards.pool.current_week_accrual_usd.toFixed(2)}; paid out: $
+            {rewards.pool.paid_out_usd.toFixed(2)}). First payout when the
+            balance clears $10, pro-rata by points × distinct quest days,
+            capped below each wallet&apos;s quest spend, paid manually.
+            Partner slot fees may top it up.
+          </li>
+        </ul>
+        <p style={{ margin: "12px 0 0", fontSize: 14, color: "#6b7280" }}>
+          Full rules: <a href="/quests/terms">/quests/terms</a>. Points
+          themselves have no cash value and are not cash-redeemable; prizes
+          and the pool are separate rewards. House wallets are excluded
+          from every reward.
+        </p>
+      </section>
+
       <section style={card}>
         <h3 style={{ margin: "0 0 4px", fontSize: 24 }}>
           Partner Quest — slot open
@@ -140,9 +189,11 @@ export default async function QuestsPage() {
         <ol style={{ paddingLeft: 24 }}>
           {board.map((r) => (
             <li key={r.wallet} style={{ marginBottom: 6 }}>
-              <code>{shortenAddress(r.wallet)}</code> —{" "}
-              <strong>{r.points} points</strong> · {r.completions}{" "}
+              <code>{shortenAddress(r.wallet)}</code>
+              {r.founding_number ? ` · Founding #${r.founding_number}` : ""}{" "}
+              — <strong>{r.points} points</strong> · {r.completions}{" "}
               {r.completions === 1 ? "quest" : "quests"}
+              {r.streak_current > 1 ? ` · ${r.streak_current}-day streak` : ""}
             </li>
           ))}
         </ol>
@@ -155,6 +206,21 @@ export default async function QuestsPage() {
         · your points:{" "}
         <code>{origin}/api/quests/status?wallet=0x…</code>
       </p>
+
+      {rewards.previous_week.winners.length > 0 && (
+        <>
+          <h2 style={{ marginTop: 40 }}>Last week&apos;s winners</h2>
+          <p style={{ color: "#6b7280" }}>{rewards.previous_week.label}</p>
+          <ol style={{ paddingLeft: 24 }}>
+            {rewards.previous_week.winners.map((w) => (
+              <li key={w.wallet} style={{ marginBottom: 6 }}>
+                <code>{shortenAddress(w.wallet)}</code> — {w.points} points
+                {w.prizes.length ? ` · ${w.prizes.join(", ")}` : ""}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
 
       <footer
         style={{

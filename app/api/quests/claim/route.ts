@@ -4,9 +4,12 @@ import { fundingSourceFor } from "@/lib/db";
 import {
   DuplicateClaimError,
   TxReuseError,
+  applyMultiplier,
+  awardAfterClaim,
   currentPeriod,
   findClaim,
   getQuest,
+  prospectiveMultiplier,
   recordClaim,
   txAlreadyUsed,
   walletStatus,
@@ -32,6 +35,9 @@ export async function POST(req: Request) {
 
   const questId = String(body.questId ?? "");
   const wallet = String(body.wallet ?? "").toLowerCase();
+  const referrerWallet = body.referrerWallet
+    ? String(body.referrerWallet).toLowerCase()
+    : null;
   const txHashes = (body.txHashes ?? {}) as Record<string, unknown>;
 
   const quest = getQuest(questId);
@@ -45,6 +51,11 @@ export async function POST(req: Request) {
       { error: `quest "${questId}" is not live yet (status: ${quest.status})` },
       { status: 400 },
     );
+  if (referrerWallet !== null && !WALLET_RE.test(referrerWallet))
+    return Response.json(
+      { error: "referrerWallet must be a Base address (0x + 40 hex chars)" },
+      { status: 400 },
+    );
   if (!WALLET_RE.test(wallet))
     return Response.json(
       { error: "wallet must be a Base address (0x + 40 hex chars) — the wallet that paid the steps" },
@@ -54,7 +65,7 @@ export async function POST(req: Request) {
   const period = currentPeriod(quest);
   const fundingSource = fundingSourceFor(wallet);
 
-  const result = async (claim: QuestClaim, alreadyClaimed: boolean) => {
+  const result = async (claim: QuestClaim, alreadyClaimed: boolean, award?: { foundingNumber: number | null; referralBonusAwarded: boolean }) => {
     const status = await walletStatus(wallet);
     return Response.json({
       ok: true,
@@ -64,6 +75,12 @@ export async function POST(req: Request) {
       period: period.key,
       period_label: period.label,
       points_awarded: claim.points,
+      base_points: claim.base_points,
+      multiplier: claim.multiplier,
+      founding_number: award?.foundingNumber ?? status.foundingNumber,
+      referral_bonus_awarded: award?.referralBonusAwarded ?? false,
+      streak_current: status.streak.current,
+      streak_longest: status.streak.longest,
       total_points: status.totalPoints,
       weekly_points: status.weeklyPoints,
       weekly_rank: fundingSource === "house" ? null : status.weeklyRank,
@@ -155,12 +172,15 @@ export async function POST(req: Request) {
       { status: 400 },
     );
 
+  const { multiplier } = await prospectiveMultiplier(wallet, fundingSource);
   const claim: QuestClaim = {
     id: randomUUID(),
     quest_id: quest.id,
     wallet,
     period_key: period.key,
-    points: quest.totalPoints,
+    points: applyMultiplier(quest.totalPoints, multiplier),
+    base_points: quest.totalPoints,
+    multiplier,
     funding_source: fundingSource,
     created_at: new Date().toISOString(),
   };
@@ -178,5 +198,6 @@ export async function POST(req: Request) {
       );
     throw err;
   }
-  return result(claim, false);
+  const award = await awardAfterClaim(claim, referrerWallet);
+  return result(claim, false, award);
 }

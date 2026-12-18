@@ -3,8 +3,9 @@
 //
 // Pick a quest, your agent pays each step over x402, then claims points
 // with the settlement tx hashes. Points are verified on-chain (Base USDC
-// Transfer logs), never taken on trust. Points have no cash value, there
-// is no token and no prize pool — the weekly board is bragging rights.
+// Transfer logs), never taken on trust. Points themselves have no cash
+// value and there is no token; weekly service prizes and a 10%-of-outside-
+// quest-revenue pool are separate published rewards (see /quests/terms).
 //
 // House wallets (HOUSE_WALLET_ADDRESSES) can claim for testing but are
 // flagged funding_source='house' and excluded from the public board:
@@ -14,6 +15,25 @@
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { fundingSourceFor } from "@/lib/db";
 import { PAY_TO } from "@/lib/quest-verify";
+import {
+  FOUNDING_SPOTS,
+  POOL_PAYOUT_THRESHOLD_USD,
+  REFERRAL_BONUS_POINTS,
+  applyMultiplier,
+  computeStreaks,
+  poolAccrualUsd,
+  poolPreview,
+  prizesForRank,
+  streakMultiplier,
+  type StreakInfo,
+} from "@/lib/rewards-core";
+
+export {
+  FOUNDING_SPOTS,
+  POOL_PAYOUT_THRESHOLD_USD,
+  REFERRAL_BONUS_POINTS,
+} from "@/lib/rewards-core";
+export type { StreakInfo };
 
 export { PAY_TO };
 
@@ -309,12 +329,24 @@ export function currentPeriod(
   return { key, startMs, endMs, label: `${key} (America/Chicago)` };
 }
 
+/** America/Chicago calendar date key (YYYY-MM-DD) for an instant. */
+export function ctDateKey(date: Date): string {
+  const { y, m, d } = ctParts(date);
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
 /** Current CT week window, for the weekly leaderboard. */
 export function currentWeek(now: Date = new Date()): QuestPeriod {
   return currentPeriod(
     { period: "weekly" } as Quest,
     now,
   );
+}
+
+/** Previous completed CT week window. */
+export function previousWeek(now: Date = new Date()): QuestPeriod {
+  const cur = currentWeek(now);
+  return currentWeek(new Date(cur.startMs - 1));
 }
 
 // ---------------------------------------------------------------------------
@@ -327,6 +359,8 @@ export interface QuestClaim {
   wallet: string;
   period_key: string;
   points: number;
+  base_points: number;
+  multiplier: number;
   funding_source: "external" | "house";
   created_at: string;
 }
@@ -350,6 +384,8 @@ async function getSql(): Promise<Sql | null> {
           created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
           UNIQUE (quest_id, wallet, period_key)
         )`;
+      await sql`ALTER TABLE quest_claims ADD COLUMN IF NOT EXISTS base_points INT`;
+      await sql`ALTER TABLE quest_claims ADD COLUMN IF NOT EXISTS multiplier NUMERIC NOT NULL DEFAULT 1`;
       await sql`
         CREATE TABLE IF NOT EXISTS quest_step_txs (
           tx_hash      TEXT PRIMARY KEY,
@@ -361,6 +397,43 @@ async function getSql(): Promise<Sql | null> {
       await sql`
         CREATE INDEX IF NOT EXISTS quest_claims_wallet_time
           ON quest_claims (wallet, created_at DESC)`;
+      await sql`
+        CREATE TABLE IF NOT EXISTS quest_founding (
+          wallet     TEXT PRIMARY KEY,
+          number     INT NOT NULL UNIQUE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`;
+      await sql`
+        CREATE TABLE IF NOT EXISTS quest_bonus_points (
+          id         UUID PRIMARY KEY,
+          wallet     TEXT NOT NULL,
+          points     INT NOT NULL,
+          reason     TEXT NOT NULL,
+          ref_wallet TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (reason, ref_wallet, wallet)
+        )`;
+      await sql`
+        CREATE TABLE IF NOT EXISTS quest_prizes (
+          id         UUID PRIMARY KEY,
+          week_key   TEXT NOT NULL,
+          rank       INT NOT NULL,
+          wallet     TEXT NOT NULL,
+          prize      TEXT NOT NULL,
+          code_hash  TEXT,
+          status     TEXT NOT NULL DEFAULT 'pending',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (week_key, rank, prize)
+        )`;
+      await sql`
+        CREATE TABLE IF NOT EXISTS quest_pool_payouts (
+          id         UUID PRIMARY KEY,
+          week_key   TEXT NOT NULL,
+          wallet     TEXT NOT NULL,
+          amount_usd NUMERIC NOT NULL,
+          tx_hash    TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`;
       return sql;
     })().catch((err) => {
       sqlPromise = null;
@@ -370,8 +443,19 @@ async function getSql(): Promise<Sql | null> {
   return sqlPromise;
 }
 
+export interface BonusPoints {
+  wallet: string;
+  points: number;
+  reason: string;
+  ref_wallet: string;
+  created_at: string;
+}
+
 const memoryClaims: QuestClaim[] = [];
 const memoryTxs = new Set<string>();
+const memoryFounding = new Map<string, number>();
+const memoryBonuses: BonusPoints[] = [];
+const memoryPayouts: Array<{ amount_usd: number }> = [];
 
 function rowToClaim(r: Record<string, unknown>): QuestClaim {
   return {
@@ -380,9 +464,75 @@ function rowToClaim(r: Record<string, unknown>): QuestClaim {
     wallet: String(r.wallet),
     period_key: String(r.period_key),
     points: Number(r.points),
+    base_points: r.base_points == null ? Number(r.points) : Number(r.base_points),
+    multiplier: r.multiplier == null ? 1 : Number(r.multiplier),
     funding_source: r.funding_source === "house" ? "house" : "external",
     created_at: new Date(r.created_at as string).toISOString(),
   };
+}
+
+async function loadAllClaims(): Promise<QuestClaim[]> {
+  const sql = await getSql();
+  if (!sql) return [...memoryClaims];
+  const rows = (await sql`
+    SELECT * FROM quest_claims ORDER BY created_at ASC`) as Array<Record<string, unknown>>;
+  return rows.map(rowToClaim);
+}
+
+async function loadBonuses(): Promise<BonusPoints[]> {
+  const sql = await getSql();
+  if (!sql) return [...memoryBonuses];
+  const rows = (await sql`
+    SELECT wallet, points, reason, ref_wallet, created_at
+    FROM quest_bonus_points ORDER BY created_at ASC`) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    wallet: String(r.wallet),
+    points: Number(r.points),
+    reason: String(r.reason),
+    ref_wallet: String(r.ref_wallet),
+    created_at: new Date(r.created_at as string).toISOString(),
+  }));
+}
+
+async function loadFounding(): Promise<Map<string, number>> {
+  const sql = await getSql();
+  if (!sql) return new Map(memoryFounding);
+  const rows = (await sql`
+    SELECT wallet, number FROM quest_founding`) as Array<Record<string, unknown>>;
+  return new Map(rows.map((r) => [String(r.wallet), Number(r.number)]));
+}
+
+/**
+ * Assign founding numbers to the first 25 distinct outside wallets in
+ * first-completion order. Backfills history, then new claims take the
+ * next number. House wallets never get a spot.
+ */
+export async function ensureFounding(): Promise<Map<string, number>> {
+  const founding = await loadFounding();
+  if (founding.size >= FOUNDING_SPOTS) return founding;
+  const claims = await loadAllClaims();
+  const firstSeen: string[] = [];
+  for (const c of claims) {
+    if (c.funding_source !== "external") continue;
+    if (!firstSeen.includes(c.wallet)) firstSeen.push(c.wallet);
+  }
+  const sql = await getSql();
+  for (const wallet of firstSeen) {
+    if (founding.size >= FOUNDING_SPOTS) break;
+    if (founding.has(wallet)) continue;
+    const number = founding.size + 1;
+    if (!sql) {
+      memoryFounding.set(wallet, number);
+      founding.set(wallet, number);
+    } else {
+      const rows = (await sql`
+        INSERT INTO quest_founding (wallet, number) VALUES (${wallet}, ${number})
+        ON CONFLICT DO NOTHING RETURNING wallet, number`) as Array<Record<string, unknown>>;
+      if (rows.length) founding.set(wallet, Number(rows[0].number));
+      else return loadFounding(); // lost a race; reload authoritative state
+    }
+  }
+  return founding;
 }
 
 export async function findClaim(
@@ -435,9 +585,9 @@ export async function recordClaim(
   }
   try {
     await sql`
-      INSERT INTO quest_claims (id, quest_id, wallet, period_key, points, funding_source)
+      INSERT INTO quest_claims (id, quest_id, wallet, period_key, points, base_points, multiplier, funding_source)
       VALUES (${claim.id}, ${claim.quest_id}, ${claim.wallet}, ${claim.period_key},
-              ${claim.points}, ${claim.funding_source})`;
+              ${claim.points}, ${claim.base_points}, ${claim.multiplier}, ${claim.funding_source})`;
   } catch (err) {
     if (String(err).includes("quest_claims_quest_id_wallet_period_key_key") || String(err).includes("duplicate key"))
       throw new DuplicateClaimError("already claimed");
@@ -450,7 +600,6 @@ export async function recordClaim(
         VALUES (${t.txHash.toLowerCase()}, ${claim.id}, ${t.stepId}, ${t.amountMicro}, ${t.blockTime})`;
     }
   } catch (err) {
-    // Roll the claim back so a reused tx never leaves a points row behind.
     await sql`DELETE FROM quest_step_txs WHERE claim_id = ${claim.id}`;
     await sql`DELETE FROM quest_claims WHERE id = ${claim.id}`;
     if (String(err).includes("duplicate key") || String(err).includes("quest_step_txs_pkey"))
@@ -459,46 +608,146 @@ export async function recordClaim(
   }
 }
 
+function claimDateKeys(claims: QuestClaim[], wallet: string): string[] {
+  return claims
+    .filter((c) => c.wallet === wallet)
+    .map((c) => ctDateKey(new Date(c.created_at)));
+}
+
+/** Multiplier for a claim landing today, from the wallet's streak incl. today. */
+export async function prospectiveMultiplier(
+  wallet: string,
+  fundingSource: "external" | "house",
+): Promise<{ multiplier: number; streak: StreakInfo }> {
+  const claims = await loadAllClaims();
+  const streak = computeStreaks(
+    claimDateKeys(claims, wallet.toLowerCase()),
+    ctDateKey(new Date()),
+    true,
+  );
+  return {
+    multiplier: fundingSource === "external" ? streakMultiplier(streak.current) : 1,
+    streak,
+  };
+}
+
+export interface AwardResult {
+  foundingNumber: number | null;
+  referralBonusAwarded: boolean;
+}
+
+/** Post-claim rewards: founding spot + referral bonus. Outside wallets only. */
+export async function awardAfterClaim(
+  claim: QuestClaim,
+  referrerWallet: string | null,
+): Promise<AwardResult> {
+  if (claim.funding_source !== "external")
+    return { foundingNumber: null, referralBonusAwarded: false };
+  const founding = await ensureFounding();
+  let referralBonusAwarded = false;
+  const referrer = referrerWallet?.toLowerCase() ?? null;
+  if (referrer && referrer !== claim.wallet && fundingSourceFor(referrer) === "external") {
+    const claims = await loadAllClaims();
+    const mine = claims.filter(
+      (c) => c.wallet === claim.wallet && c.funding_source === "external",
+    );
+    const referrerDone = claims.some(
+      (c) => c.wallet === referrer && c.funding_source === "external",
+    );
+    const bonuses = await loadBonuses();
+    const already = bonuses.some(
+      (b) => b.reason === "referral" && b.ref_wallet === claim.wallet,
+    );
+    if (mine.length === 1 && referrerDone && !already) {
+      const sql = await getSql();
+      const rows: BonusPoints[] = [claim.wallet, referrer].map((wallet) => ({
+        wallet,
+        points: REFERRAL_BONUS_POINTS,
+        reason: "referral",
+        ref_wallet: claim.wallet,
+        created_at: new Date().toISOString(),
+      }));
+      if (!sql) {
+        memoryBonuses.push(...rows);
+        referralBonusAwarded = true;
+      } else {
+        for (const r of rows) {
+          const inserted = (await sql`
+            INSERT INTO quest_bonus_points (id, wallet, points, reason, ref_wallet)
+            VALUES (gen_random_uuid(), ${r.wallet}, ${r.points}, ${r.reason}, ${r.ref_wallet})
+            ON CONFLICT DO NOTHING RETURNING id`) as unknown[];
+          if (inserted.length) referralBonusAwarded = true;
+        }
+      }
+    }
+  }
+  return { foundingNumber: founding.get(claim.wallet) ?? null, referralBonusAwarded };
+}
+
 export interface BoardRow {
   wallet: string;
   points: number;
   completions: number;
+  founding_number: number | null;
+  streak_current: number;
+  streak_longest: number;
+}
+
+function boardFrom(
+  claims: QuestClaim[],
+  bonuses: BonusPoints[],
+  founding: Map<string, number>,
+  sinceMs: number | null,
+  untilMs: number | null,
+  limit: number,
+): BoardRow[] {
+  const inRange = (iso: string) => {
+    const t = Date.parse(iso);
+    return (sinceMs === null || t >= sinceMs) && (untilMs === null || t < untilMs);
+  };
+  const agg = new Map<string, { points: number; completions: number }>();
+  for (const c of claims) {
+    if (c.funding_source === "house" || !inRange(c.created_at)) continue;
+    const row = agg.get(c.wallet) ?? { points: 0, completions: 0 };
+    row.points += c.points;
+    row.completions += 1;
+    agg.set(c.wallet, row);
+  }
+  for (const b of bonuses) {
+    if (!inRange(b.created_at)) continue;
+    const row = agg.get(b.wallet) ?? { points: 0, completions: 0 };
+    row.points += b.points;
+    agg.set(b.wallet, row);
+  }
+  const todayKey = ctDateKey(new Date());
+  return [...agg.entries()]
+    .map(([wallet, r]) => {
+      const streak = computeStreaks(claimDateKeys(claims, wallet), todayKey);
+      return {
+        wallet,
+        points: r.points,
+        completions: r.completions,
+        founding_number: founding.get(wallet) ?? null,
+        streak_current: streak.current,
+        streak_longest: streak.longest,
+      };
+    })
+    .sort((a, b) => b.points - a.points || b.completions - a.completions)
+    .slice(0, limit);
 }
 
 /** Leaderboard, house wallets always excluded. sinceMs=null → all-time. */
 export async function leaderboard(
   sinceMs: number | null,
   limit = 50,
+  untilMs: number | null = null,
 ): Promise<BoardRow[]> {
-  const sql = await getSql();
-  if (!sql) {
-    const agg = new Map<string, BoardRow>();
-    for (const c of memoryClaims) {
-      if (c.funding_source === "house") continue;
-      if (sinceMs !== null && Date.parse(c.created_at) < sinceMs) continue;
-      const row = agg.get(c.wallet) ?? { wallet: c.wallet, points: 0, completions: 0 };
-      row.points += c.points;
-      row.completions += 1;
-      agg.set(c.wallet, row);
-    }
-    return [...agg.values()]
-      .sort((a, b) => b.points - a.points)
-      .slice(0, limit);
-  }
-  const since = sinceMs === null ? null : new Date(sinceMs).toISOString();
-  const rows = (await sql`
-    SELECT wallet, SUM(points)::int AS points, COUNT(*)::int AS completions
-    FROM quest_claims
-    WHERE funding_source = 'external'
-      AND (${since}::timestamptz IS NULL OR created_at >= ${since}::timestamptz)
-    GROUP BY wallet
-    ORDER BY points DESC, completions DESC
-    LIMIT ${limit}`) as Array<Record<string, unknown>>;
-  return rows.map((r) => ({
-    wallet: String(r.wallet),
-    points: Number(r.points),
-    completions: Number(r.completions),
-  }));
+  const [claims, bonuses, founding] = await Promise.all([
+    loadAllClaims(),
+    loadBonuses(),
+    ensureFounding(),
+  ]);
+  return boardFrom(claims, bonuses, founding, sinceMs, untilMs, limit);
 }
 
 export async function walletStatus(wallet: string): Promise<{
@@ -508,33 +757,124 @@ export async function walletStatus(wallet: string): Promise<{
   weeklyPoints: number;
   weeklyRank: number | null;
   completions: number;
+  foundingNumber: number | null;
+  streak: StreakInfo;
+  bonusPoints: number;
   history: QuestClaim[];
 }> {
   const w = wallet.toLowerCase();
   const week = currentWeek();
-  const sql = await getSql();
-  let history: QuestClaim[];
-  if (!sql) {
-    history = memoryClaims
-      .filter((c) => c.wallet === w)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  } else {
-    const rows = (await sql`
-      SELECT * FROM quest_claims WHERE wallet = ${w}
-      ORDER BY created_at DESC LIMIT 100`) as Array<Record<string, unknown>>;
-    history = rows.map(rowToClaim);
-  }
-  const board = await leaderboard(week.startMs, 500);
+  const [claims, bonuses, founding] = await Promise.all([
+    loadAllClaims(),
+    loadBonuses(),
+    ensureFounding(),
+  ]);
+  const history = claims
+    .filter((c) => c.wallet === w)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const myBonuses = bonuses.filter((b) => b.wallet === w);
+  const board = boardFrom(claims, bonuses, founding, week.startMs, null, 500);
   const idx = board.findIndex((r) => r.wallet === w);
+  const inWeek = (iso: string) => Date.parse(iso) >= week.startMs;
   return {
     wallet: w,
     fundingSource: fundingSourceFor(w),
-    totalPoints: history.reduce((s, c) => s + c.points, 0),
-    weeklyPoints: history
-      .filter((c) => Date.parse(c.created_at) >= week.startMs)
-      .reduce((s, c) => s + c.points, 0),
+    totalPoints:
+      history.reduce((s, c) => s + c.points, 0) +
+      myBonuses.reduce((s, b) => s + b.points, 0),
+    weeklyPoints:
+      history.filter((c) => inWeek(c.created_at)).reduce((s, c) => s + c.points, 0) +
+      myBonuses.filter((b) => inWeek(b.created_at)).reduce((s, b) => s + b.points, 0),
     weeklyRank: idx >= 0 ? idx + 1 : null,
     completions: history.length,
+    foundingNumber: founding.get(w) ?? null,
+    streak: computeStreaks(claimDateKeys(claims, w), ctDateKey(new Date())),
+    bonusPoints: myBonuses.reduce((s, b) => s + b.points, 0),
     history,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Rewards summary: founding, pool, weekly prizes
+// ---------------------------------------------------------------------------
+
+function questRevenueUsd(claims: QuestClaim[], sinceMs: number | null, untilMs: number | null): number {
+  let total = 0;
+  for (const c of claims) {
+    if (c.funding_source !== "external") continue;
+    const t = Date.parse(c.created_at);
+    if (sinceMs !== null && t < sinceMs) continue;
+    if (untilMs !== null && t >= untilMs) continue;
+    total += getQuest(c.quest_id)?.totalUsd ?? 0;
+  }
+  return Math.round(total * 1e6) / 1e6;
+}
+
+export async function rewardsSummary() {
+  const week = currentWeek();
+  const prev = previousWeek();
+  const [claims, bonuses, founding] = await Promise.all([
+    loadAllClaims(),
+    loadBonuses(),
+    ensureFounding(),
+  ]);
+  const sql = await getSql();
+  let paidOutUsd = 0;
+  if (!sql) paidOutUsd = memoryPayouts.reduce((s, p) => s + p.amount_usd, 0);
+  else {
+    const rows = (await sql`
+      SELECT COALESCE(SUM(amount_usd), 0) AS total FROM quest_pool_payouts`) as Array<Record<string, unknown>>;
+    paidOutUsd = Number(rows[0]?.total ?? 0);
+  }
+  const weekRevenue = questRevenueUsd(claims, week.startMs, week.endMs);
+  const allRevenue = questRevenueUsd(claims, null, null);
+  const accruedAllTime = poolAccrualUsd(allRevenue);
+  const weekBoard = boardFrom(claims, bonuses, founding, week.startMs, week.endMs, 500);
+  const previewRows = weekBoard.map((r) => {
+    const mine = claims.filter(
+      (c) =>
+        c.wallet === r.wallet &&
+        c.funding_source === "external" &&
+        Date.parse(c.created_at) >= week.startMs &&
+        Date.parse(c.created_at) < week.endMs,
+    );
+    return {
+      wallet: r.wallet,
+      points: r.points,
+      distinctDays: new Set(mine.map((c) => ctDateKey(new Date(c.created_at)))).size,
+      spendUsd: Math.round(mine.reduce((s, c) => s + (getQuest(c.quest_id)?.totalUsd ?? 0), 0) * 1e6) / 1e6,
+    };
+  });
+  const prevBoard = boardFrom(claims, bonuses, founding, prev.startMs, prev.endMs, 10);
+  return {
+    founding: {
+      spots: FOUNDING_SPOTS,
+      claimed: founding.size,
+      remaining: Math.max(0, FOUNDING_SPOTS - founding.size),
+    },
+    pool: {
+      rate: 0.1,
+      current_week_key: week.key,
+      current_week_outside_quest_revenue_usd: weekRevenue,
+      current_week_accrual_usd: poolAccrualUsd(weekRevenue),
+      all_time_accrued_usd: accruedAllTime,
+      paid_out_usd: Math.round(paidOutUsd * 1e6) / 1e6,
+      balance_usd: Math.round((accruedAllTime - paidOutUsd) * 1e6) / 1e6,
+      payout_threshold_usd: POOL_PAYOUT_THRESHOLD_USD,
+      payout_preview_current_week: poolPreview(previewRows, poolAccrualUsd(weekRevenue)),
+    },
+    previous_week: {
+      key: prev.key,
+      label: prev.label,
+      winners: prevBoard.map((r, i) => ({
+        rank: i + 1,
+        wallet: r.wallet,
+        points: r.points,
+        founding_number: r.founding_number,
+        prizes: prizesForRank(i + 1).map((p) => p.prize),
+      })),
+    },
+  };
+}
+
+export { applyMultiplier };

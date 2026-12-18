@@ -16,9 +16,17 @@ export interface QuestCardInput {
   weeklyPoints: number;
   weeklyRank: number | null;
   completions: number;
+  foundingNumber?: number | null;
+  streakCurrent?: number;
 }
 
 export function buildQuestCardSvg(v: QuestCardInput): string {
+  const badgeLine = [
+    v.foundingNumber ? `FOUNDING QUESTER #${v.foundingNumber}` : null,
+    v.streakCurrent && v.streakCurrent > 1 ? `${v.streakCurrent}-DAY STREAK` : null,
+  ]
+    .filter(Boolean)
+    .join("  ·  ");
   const rankLine =
     v.weeklyRank !== null
       ? `#${v.weeklyRank} on this week's board`
@@ -41,6 +49,7 @@ export function buildQuestCardSvg(v: QuestCardInput): string {
   <text x="64" y="330" class="big">${v.totalPoints}</text>
   <text x="${64 + String(v.totalPoints).length * 88 + 16}" y="330" class="unit">POINTS</text>
   <text x="64" y="404" class="rank">${esc(rankLine)}</text>
+  ${badgeLine ? `<text x="64" y="448" class="factV" fill="#b45309">${esc(badgeLine)}</text>` : ""}
   <line x1="64" y1="456" x2="1136" y2="456" stroke="#e5e7eb" stroke-width="2"/>
   <text x="64" y="500" class="factL">POINTS THIS WEEK</text>
   <text x="64" y="546" class="factV">${v.weeklyPoints}</text>

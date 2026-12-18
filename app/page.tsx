@@ -83,8 +83,11 @@ export default function Home() {
           $0.05 a call on average — 1,000 points, once a day) or the weekly
           Deep Dive ($0.53, 500 points) —
           then claims with its settlement tx hashes. Every payment is
-          verified on-chain and points land on the weekly board. Points
-          have no cash value; the board is bragging rights.
+          verified on-chain and points land on the weekly board. First 25
+          outside questers get a numbered Founding Quester badge, weekly
+          winners earn free FirstCall and Deep Report prizes, and 10% of
+          outside quest revenue accrues to a pool. Points themselves have
+          no cash value.
         </p>
         <p>
           <a href="/quests">See the quests and the weekly board</a> · agents
